@@ -1,0 +1,27 @@
+# Backend
+backend/venv/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/.env
+backend/*.db
+backend/*.db-journal
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+
+# OS / edytory
+.DS_Store
+*.log
+logs/
+database/
+.vscode/launch.json
+backend/app/.env
+backend/— kopia.env
+/backups
+/frontend/.vscode
+/frontend/new
+/frontend/old
+unblock.bat
+backend/okx_tracker.sqbpro

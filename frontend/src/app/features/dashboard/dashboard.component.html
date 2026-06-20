@@ -1,0 +1,618 @@
+<div class="app-shell">
+
+  <!-- ======================== SIDEBAR (desktop) ======================== -->
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark">◉</span>
+      <span class="brand-name">PORTFEL<span class="brand-accent">.TRACKER</span></span>
+    </div>
+
+    <nav class="sidebar-nav">
+      <button class="snav-btn" [class.snav-btn--active]="activeTab === 'main'" (click)="switchTab('main')">
+        <span class="snav-icon">📊</span>
+        <span class="snav-label">Pulpit</span>
+      </button>
+      <button class="snav-btn" [class.snav-btn--active]="activeTab === 'deposits'" (click)="switchTab('deposits')">
+        <span class="snav-icon">💸</span>
+        <span class="snav-label">Wpłaty i Koszty</span>
+      </button>
+      <button class="snav-btn" [class.snav-btn--active]="activeTab === 'assets'" (click)="switchTab('assets')">
+        <span class="snav-icon">🥧</span>
+        <span class="snav-label">Aktywa</span>
+      </button>
+      <button class="snav-btn" [class.snav-btn--active]="activeTab === 'bot'" (click)="switchTab('bot')">
+        <span class="snav-icon">🤖</span>
+        <span class="snav-label">Trading Bot</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="sidebar-status" *ngIf="syncStatus">
+        <span class="status-dot"
+              [class.status-dot--ok]="syncStatus.okx_configured"
+              [class.status-dot--off]="!syncStatus.okx_configured"></span>
+        <span class="status-text mono">
+          {{ syncStatus.okx_configured ? 'OKX online' : 'OKX offline' }}
+          <ng-container *ngIf="syncStatus.demo_mode"> · DEMO</ng-container>
+        </span>
+      </div>
+      <div class="refresh-indicator">
+        <span class="refresh-ring" [class.refresh-ring--ticking]="refreshCountdown > 0"></span>
+        <span class="refresh-label mono">{{ refreshCountdown }}s</span>
+      </div>
+      <button class="btn-sync" (click)="triggerSync()" [disabled]="isSyncing">
+        <span class="btn-sync-icon">{{ isSyncing ? '⟳' : '↻' }}</span>
+        {{ isSyncing ? 'Sync…' : 'Synchronizuj' }}
+      </button>
+    </div>
+  </aside>
+
+  <!-- ======================== MAIN CONTENT ======================== -->
+  <main class="main-content">
+
+    <div class="alert" *ngIf="lastError">{{ lastError }}</div>
+
+    <!-- HERO -->
+    <section class="hero" *ngIf="!isLoading">
+      <div class="hero-figure">
+        <span class="hero-label">WARTOŚĆ PORTFELA (Entire Balance)</span>
+        <span class="hero-value mono">${{ totalValue | number:'1.2-2' }}</span>
+        <span class="hero-pnl mono" [class.up]="pnl >= 0" [class.down]="pnl < 0">
+          {{ pnl >= 0 ? '▲' : '▼' }} {{ pnl | number:'1.2-2' }} USD
+          ({{ pnlPct | number:'1.1-1' }}%) od momentu wpłat
+        </span>
+      </div>
+      <div class="hero-tickers">
+        <div class="ticker" *ngFor="let pair of pairs"
+             [class.ticker--active]="pair === selectedPair"
+             (click)="selectedPair = pair; onPairChange()">
+          <span class="ticker-name">{{ pair }}</span>
+          <span class="ticker-price mono" *ngIf="livePrices[pair]">
+            {{ livePrices[pair].last | number:'1.2-2' }}
+          </span>
+          <span class="ticker-change mono"
+                *ngIf="livePrices[pair]?.change_24h_pct !== null"
+                [class.up]="(livePrices[pair].change_24h_pct ?? 0) >= 0"
+                [class.down]="(livePrices[pair].change_24h_pct ?? 0) < 0">
+            {{ (livePrices[pair].change_24h_pct ?? 0) >= 0 ? '+' : '' }}{{ livePrices[pair].change_24h_pct | number:'1.2-2' }}%
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <section class="loading" *ngIf="isLoading">
+      <div class="loading-spinner"></div>
+      <span class="mono">Wczytywanie danych portfela…</span>
+    </section>
+
+    <!-- ============ TAB 1: PULPIT ============ -->
+    <div class="tab-content" *ngIf="activeTab === 'main' && !isLoading">
+      <section class="grid">
+
+        <div class="panel panel--wide">
+          <div class="panel-head">
+            <h2>Cena rynkowa — {{ selectedPair }}</h2>
+            <select class="range-select" [(ngModel)]="selectedRangeDays" (ngModelChange)="onRangeChange()">
+              <option [ngValue]="7">7 dni</option>
+              <option [ngValue]="30">30 dni</option>
+              <option [ngValue]="90">90 dni</option>
+              <option [ngValue]="365">1 rok</option>
+            </select>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="priceChart"></canvas>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h2>Saldo konta OKX</h2></div>
+          <div class="balance-cards" *ngIf="summary && summary.balances.length">
+            <div class="balance-card" *ngFor="let b of summary.balances">
+              <div class="balance-card-top">
+                <span class="mono fw-bold">{{ b.ccy }}</span>
+                <span class="account-badge">{{ b.account_type }}</span>
+              </div>
+              <div class="balance-card-bot">
+                <span class="mono ink-dim text-xs">{{ b.balance | number:'1.2-6' }} {{ b.ccy }}</span>
+                <span class="mono fw-bold">{{ b.usd_value !== null ? ('$' + (b.usd_value | number:'1.2-2')) : '—' }}</span>
+              </div>
+            </div>
+          </div>
+          <p class="empty-state" *ngIf="!summary || !summary.balances.length">
+            Brak danych — uruchom synchronizację.
+          </p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h2>Earn / Staking</h2></div>
+          <div class="balance-cards" *ngIf="summary && summary.earn_positions.length">
+            <div class="balance-card" *ngFor="let e of summary.earn_positions">
+              <div class="balance-card-top">
+                <span class="mono fw-bold">{{ e.ccy }}</span>
+                <span class="mono highlight text-xs">
+                  {{ e.apr !== null ? (e.apr * 100 | number:'1.2-2') + '% APR' : '—' }}
+                </span>
+              </div>
+              <div class="balance-card-bot">
+                <span class="ink-dim text-xs">{{ e.product_type }}</span>
+                <span class="mono">{{ e.amount | number:'1.2-6' }} {{ e.ccy }}</span>
+              </div>
+            </div>
+          </div>
+          <p class="empty-state" *ngIf="!summary || !summary.earn_positions.length">
+            Brak aktywnych pozycji Earn/staking.
+          </p>
+        </div>
+
+      </section>
+    </div>
+
+    <!-- ============ TAB 2: WPŁATY I KOSZTY ============ -->
+    <div class="tab-content" *ngIf="activeTab === 'deposits' && !isLoading">
+
+      <!-- PnL summary -->
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <span class="kpi-label">Wpłaty netto</span>
+          <span class="kpi-value mono" [class.up]="expensesTotal >= 0" [class.down]="expensesTotal < 0">
+            ${{ expensesTotal | number:'1.2-2' }}
+          </span>
+          <span class="kpi-sub">Suma kosztów</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Saldo portfela</span>
+          <span class="kpi-value mono">${{ totalValue | number:'1.2-2' }}</span>
+          <span class="kpi-sub">Trading + Funding + Earn</span>
+        </div>
+        <div class="kpi-card" [class.kpi-card--up]="pnl >= 0" [class.kpi-card--down]="pnl < 0">
+          <span class="kpi-label">Wynik</span>
+          <span class="kpi-value mono" [class.up]="pnl >= 0" [class.down]="pnl < 0">
+            {{ pnl >= 0 ? '+' : '' }}${{ pnl | number:'1.2-2' }}
+          </span>
+          <span class="kpi-sub" [class.up]="pnl >= 0" [class.down]="pnl < 0">
+            {{ pnlPct | number:'1.1-1' }}% od kapitału
+          </span>
+        </div>
+      </div>
+
+      <!-- Wykres wartości portfela -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Wartość portfela w czasie (Entire Balance)</h2>
+          <select class="range-select" [(ngModel)]="selectedRangeDays" (ngModelChange)="onRangeChange()">
+            <option [ngValue]="7">7 dni</option>
+            <option [ngValue]="30">30 dni</option>
+            <option [ngValue]="90">90 dni</option>
+            <option [ngValue]="365">1 rok</option>
+          </select>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="valueChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Ręczne wpłaty -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Ręczne wpłaty / koszty / wypłaty</h2>
+          <button class="btn-add" (click)="toggleExpenseForm()">
+            {{ showExpenseForm ? '✕ Zamknij' : '+ Dodaj wpis' }}
+          </button>
+        </div>
+
+        <div class="expense-form" *ngIf="showExpenseForm">
+          <div class="ef-row">
+            <div class="ef-field ef-field--grow">
+              <label class="ef-label">Etykieta</label>
+              <input type="text" placeholder="np. Wpłata 500 zł" [(ngModel)]="newExpense.label" />
+            </div>
+            <div class="ef-field">
+              <label class="ef-label">Kategoria</label>
+              <select [(ngModel)]="newExpense.category">
+                <option value="deposit">Wpłata</option>
+                <option value="withdrawal">Wypłata</option>
+                <option value="expense">Wydatek</option>
+                <option value="note">Notatka</option>
+              </select>
+            </div>
+          </div>
+          <div class="ef-row">
+            <div class="ef-field">
+              <label class="ef-label">Kwota</label>
+              <input type="number" placeholder="0.00" [(ngModel)]="newExpense.amount" step="0.01" />
+            </div>
+            <div class="ef-field ef-field--narrow">
+              <label class="ef-label">Waluta</label>
+              <input type="text" placeholder="USDC" [(ngModel)]="newExpense.currency" />
+            </div>
+            <div class="ef-field">
+              <label class="ef-label">Data (opcjonalnie)</label>
+              <input type="datetime-local" [(ngModel)]="newExpense.occurred_at" />
+            </div>
+            <div class="ef-field ef-field--grow">
+              <label class="ef-label">Notatka (opcjonalnie)</label>
+              <input type="text" placeholder="…" [(ngModel)]="newExpense.note" />
+            </div>
+          </div>
+          <div class="ef-actions">
+            <button class="btn-submit" (click)="submitExpense()">Zapisz wpis</button>
+          </div>
+        </div>
+
+        <!-- Mobile: card list -->
+        <div class="expense-cards" *ngIf="expenses.length">
+          <div class="expense-card" *ngFor="let e of expenses">
+            
+            <!-- Tryb zwykły podglądu -->
+            <ng-container *ngIf="e.id !== editingExpenseId">
+              <div class="expense-card-top">
+                <span class="cat-badge cat-badge--{{ e.category }}">{{ e.category }}</span>
+                <span class="expense-card-amount mono fw-bold"
+                      [class.up]="e.amount >= 0" [class.down]="e.amount < 0">
+                  {{ e.amount >= 0 ? '+' : '' }}{{ e.amount | number:'1.2-2' }} {{ e.currency }}
+                </span>
+              </div>
+              <div class="expense-card-mid">
+                <div class="expense-card-label">{{ e.label }}</div>
+                <div class="expense-card-note text-xs ink-dim" *ngIf="e.note">{{ e.note }}</div>
+              </div>
+              <div class="expense-card-bot">
+                <span class="mono text-xs ink-dim">{{ e.occurred_at | date:'dd.MM.yyyy HH:mm' }}</span>
+                <div class="expense-card-actions">
+                  <button class="btn-edit-inline" (click)="startEdit(e)" title="Edytuj">✎ Edytuj</button>
+                  <button class="btn-delete" (click)="deleteExpense(e.id)" title="Usuń">✕ Usuń</button>
+                </div>
+              </div>
+            </ng-container>
+
+            <!-- Tryb edycji inline -->
+            <ng-container *ngIf="e.id === editingExpenseId && editingExpense">
+              <div class="expense-edit-form">
+                <div class="ef-row">
+                  <div class="ef-field ef-field--grow">
+                    <label class="ef-label">Etykieta</label>
+                    <input type="text" [(ngModel)]="editingExpense.label" />
+                  </div>
+                  <div class="ef-field">
+                    <label class="ef-label">Kategoria</label>
+                    <select [(ngModel)]="editingExpense.category">
+                      <option value="deposit">Wpłata</option>
+                      <option value="withdrawal">Wypłata</option>
+                      <option value="expense">Wydatek</option>
+                      <option value="note">Notatka</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="ef-row">
+                  <div class="ef-field ef-field--narrow">
+                    <label class="ef-label">Kwota</label>
+                    <input type="number" [(ngModel)]="editingExpense.amount" step="0.01" />
+                  </div>
+                  <div class="ef-field ef-field--narrow">
+                    <label class="ef-label">Waluta</label>
+                    <input type="text" [(ngModel)]="editingExpense.currency" />
+                  </div>
+                  <div class="ef-field ef-field--grow">
+                    <label class="ef-label">Data i czas</label>
+                    <input type="datetime-local" [(ngModel)]="editingExpense.occurred_at" />
+                  </div>
+                </div>
+                <div class="ef-row">
+                  <div class="ef-field ef-field--grow">
+                    <label class="ef-label">Notatka (opcjonalnie)</label>
+                    <input type="text" [(ngModel)]="editingExpense.note" />
+                  </div>
+                </div>
+                <div class="ef-actions inline-actions">
+                  <button class="btn-cancel-inline" (click)="cancelEdit()">Anuluj</button>
+                  <button class="btn-save-inline" (click)="saveEdit()">Zapisz</button>
+                </div>
+              </div>
+            </ng-container>
+
+          </div>
+        </div>
+
+        <p class="empty-state" *ngIf="!expenses.length">
+          Brak wpisów. Dodaj wpłaty lub wydatki aby nałożyć je na wykres portfela.
+        </p>
+      </div>
+
+      <!-- Historia depozytów OKX -->
+      <div class="panel">
+        <div class="panel-head"><h2>Historia depozytów OKX (Blockchain)</h2></div>
+
+        <!-- Mobile: card list -->
+        <div class="deposit-cards" *ngIf="okxDeposits.length">
+          <div class="deposit-card" *ngFor="let d of okxDeposits">
+            <div class="deposit-card-top">
+              <span class="mono fw-bold">{{ d.ccy }}</span>
+              <span class="mono fw-bold">{{ Number(d.amt) | number:'1.2-4' }} {{ d.ccy }}</span>
+              <span class="badge" [class.badge--success]="d.state === '2'" [class.badge--warning]="d.state !== '2'">
+                {{ d.state === '2' ? 'OK' : 'W toku' }}
+              </span>
+            </div>
+            <div class="deposit-card-mid">
+              <span class="text-xs ink-dim">{{ Number(d.ts) | date:'dd.MM.yyyy HH:mm' }}</span>
+              <span class="text-xs ink-dim chain-pill">{{ d.chain }}</span>
+            </div>
+            <div class="deposit-card-tx">
+              <a [href]="'https://www.okx.com/web3/explorer/search?query=' + d.txId"
+                 target="_blank" class="tx-link mono text-xs">
+                {{ d.txId ? (d.txId.substring(0, 8) + '…' + d.txId.substring(d.txId.length - 8)) : '—' }} ↗
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <p class="empty-state" *ngIf="!okxDeposits.length">
+          Brak historii depozytów z OKX.
+        </p>
+      </div>
+
+    </div>
+
+    <!-- ============ TAB: AKTYWA (rozkład + symulacja zysków) ============ -->
+    <div class="tab-content" *ngIf="activeTab === 'assets' && !isLoading">
+      <section class="grid">
+
+        <!-- Wykres kołowy rozkładu aktywów (salda spot + Simple Earn) -->
+        <div class="panel panel--wide">
+          <div class="panel-head"><h2>Rozkład aktywów (spot + Simple Earn)</h2></div>
+
+          <div class="assets-pie-row" *ngIf="assetAllocation.length; else noAssets">
+            <div class="pie-wrap">
+              <canvas id="assetsChart"></canvas>
+              <div class="pie-center mono">
+                <span class="pie-center-label">RAZEM</span>
+                <span class="pie-center-value">${{ pieTotal | number:'1.0-0' }}</span>
+              </div>
+            </div>
+            <div class="pie-legend">
+              <div class="pie-legend-row" *ngFor="let a of assetAllocation; let i = index; trackBy: trackByCcy">
+                <span class="pie-swatch" [style.background]="assetColor(i)"></span>
+                <span class="pie-legend-ccy mono fw-bold">
+                  {{ a.ccy }}
+                  <span class="earn-tag" *ngIf="a.hasEarn" title="Zawiera środki z Simple Earn">🌱 Earn</span>
+                </span>
+                <span class="pie-legend-usd mono">${{ a.usd | number:'1.2-2' }}</span>
+                <span class="pie-legend-pct mono ink-dim">{{ a.pct | number:'1.1-1' }}%</span>
+              </div>
+            </div>
+          </div>
+          <ng-template #noAssets>
+            <p class="empty-state">Brak danych o aktywach — uruchom synchronizację.</p>
+          </ng-template>
+
+          <p class="pie-footnote" *ngIf="assetAllocation.length">
+            🌱 Salda Simple Earn (kapitał + narosłe odsetki) są doliczone do odpowiadającej waluty,
+            wycenione po ostatniej znanej cenie rynkowej.
+          </p>
+          <p class="pie-footnote pie-footnote--warning" *ngIf="unpricedEarnCcys.length">
+            Nie udało się oszacować wartości USD dla środków Earn w: {{ unpricedEarnCcys.join(', ') }}
+            — pominięto je w wykresie i symulacji (brak danych cenowych).
+          </p>
+        </div>
+
+        <!-- Symulator zysków — ilość + cena jednostkowa, osobno dla każdego aktywa -->
+        <div class="panel panel--wide">
+          <div class="panel-head">
+            <h2>Symulacja zysków</h2>
+            <button class="btn-add" (click)="resetSimChanges()" *ngIf="assetAllocation.length">↺ Przywróć obecne ceny</button>
+          </div>
+
+          <ng-container *ngIf="assetAllocation.length; else noAssets">
+            <p class="sim-intro">
+              Dla każdego aktywa widzisz dokładną posiadaną ilość i obecną cenę jednostkową.
+              Wpisz nową cenę, jaką chcesz zasymulować, a następnie uruchom symulację, żeby zobaczyć
+              łączny wpływ na wartość portfela.
+            </p>
+
+            <div class="sim-asset-cards">
+              <div class="sim-asset-card" *ngFor="let a of assetAllocation; trackBy: trackByCcy">
+                <div class="sim-asset-card-top">
+                  <span class="mono fw-bold">
+                    {{ a.ccy }}
+                    <span class="earn-tag" *ngIf="a.hasEarn">🌱 Earn</span>
+                  </span>
+                  <span class="mono ink-dim text-xs">${{ a.usd | number:'1.2-2' }}</span>
+                </div>
+
+                <div class="sim-asset-card-qty mono text-xs ink-dim">
+                  Posiadasz: {{ a.qty | number:'1.2-8' }} {{ a.ccy }}
+                </div>
+
+                <div class="sim-asset-card-prices">
+                  <div class="sim-price-field">
+                    <label class="ef-label">Cena obecna</label>
+                    <span class="sim-price-current mono">
+                      {{ a.price !== null ? ('$' + (a.price | number:'1.2-6')) : '— brak danych' }}
+                    </span>
+                  </div>
+                  <div class="sim-price-field">
+                    <label class="ef-label">Nowa cena (USD)</label>
+                    <div class="sim-pct-cell">
+                      <span class="sim-pct-suffix mono">$</span>
+                      <input type="number" class="sim-pct-input mono"
+                             [(ngModel)]="simNewPrice[a.ccy]"
+                             (ngModelChange)="onSimChangeInput()"
+                             step="0.01" min="0" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ef-actions sim-run-row">
+              <span class="sim-dirty-note" *ngIf="simDirty && simResult">
+                ⚠ Ceny się zmieniły — uruchom symulację ponownie, by zobaczyć aktualny wynik.
+              </span>
+              <button class="btn-submit" (click)="runSimulation()">▶ Uruchom symulację</button>
+            </div>
+
+            <div class="sim-result" *ngIf="simResult" [class.sim-result--dirty]="simDirty">
+              <div class="kpi-strip sim-kpi-strip">
+                <div class="kpi-card">
+                  <span class="kpi-label">Wartość przed</span>
+                  <span class="kpi-value mono">${{ simResult.totalBefore | number:'1.2-2' }}</span>
+                </div>
+                <div class="kpi-card" [class.kpi-card--up]="simResult.totalDeltaUsd >= 0" [class.kpi-card--down]="simResult.totalDeltaUsd < 0">
+                  <span class="kpi-label">Wartość po zmianie</span>
+                  <span class="kpi-value mono" [class.up]="simResult.totalDeltaUsd >= 0" [class.down]="simResult.totalDeltaUsd < 0">
+                    ${{ simResult.totalAfter | number:'1.2-2' }}
+                  </span>
+                  <span class="kpi-sub" [class.up]="simResult.totalDeltaUsd >= 0" [class.down]="simResult.totalDeltaUsd < 0">
+                    {{ simResult.totalDeltaUsd >= 0 ? '+' : '' }}${{ simResult.totalDeltaUsd | number:'1.2-2' }}
+                  </span>
+                </div>
+                <div class="kpi-card" [class.kpi-card--up]="simResult.totalDeltaUsd >= 0" [class.kpi-card--down]="simResult.totalDeltaUsd < 0">
+                  <span class="kpi-label">Zmiana portfela</span>
+                  <span class="kpi-value mono" [class.up]="simResult.totalDeltaUsd >= 0" [class.down]="simResult.totalDeltaUsd < 0">
+                    {{ simResult.totalDeltaPct >= 0 ? '+' : '' }}{{ simResult.totalDeltaPct | number:'1.2-2' }}%
+                  </span>
+                </div>
+              </div>
+
+              <div class="sim-result-cards">
+                <div class="sim-result-card" *ngFor="let r of simResult.rows; trackBy: trackByCcy"
+                     [class.up]="r.deltaUsd >= 0" [class.down]="r.deltaUsd < 0">
+                  <div class="sim-result-card-top">
+                    <span class="mono fw-bold">{{ r.ccy }}</span>
+                    <span class="mono" [class.up]="r.pctChange > 0" [class.down]="r.pctChange < 0">
+                      {{ r.pctChange > 0 ? '+' : '' }}{{ r.pctChange | number:'1.2-2' }}%
+                    </span>
+                  </div>
+                  <div class="sim-result-card-prices text-xs ink-dim mono">
+                    {{ r.qty | number:'1.2-8' }} {{ r.ccy }} · ${{ r.priceBefore | number:'1.2-6' }} → ${{ r.priceAfter | number:'1.2-6' }}
+                  </div>
+                  <div class="sim-result-card-bot">
+                    <span class="mono ink-dim text-xs">${{ r.usdBefore | number:'1.2-2' }} → ${{ r.usdAfter | number:'1.2-2' }}</span>
+                    <span class="mono fw-bold" [class.up]="r.deltaUsd >= 0" [class.down]="r.deltaUsd < 0">
+                      {{ r.deltaUsd >= 0 ? '+' : '' }}${{ r.deltaUsd | number:'1.2-2' }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </ng-container>
+        </div>
+
+      </section>
+    </div>
+
+    <!-- ============ TAB 3: TRADING BOT ============ -->
+    <div class="tab-content" *ngIf="activeTab === 'bot' && !isLoading">
+
+      <div class="bot-container" *ngIf="gridBots.length">
+        <div class="panel bot-card" *ngFor="let bot of gridBots">
+
+          <div class="bot-card-header">
+            <div class="bot-info-top">
+              <span class="bot-badge">🤖 {{ bot.bot_type === 'spot_grid' ? 'SPOT GRID' : 'CONTRACT GRID' }}</span>
+              <h2 class="bot-pair">{{ bot.instId }}</h2>
+            </div>
+            <span class="badge"
+                  [class.badge--success]="bot.state === 'running'"
+                  [class.badge--warning]="bot.state !== 'running'">
+              {{ bot.state | uppercase }}
+            </span>
+          </div>
+
+          <div class="bot-stats-grid">
+            <div class="bot-stat">
+              <span class="bot-stat-label">Zainwestowano</span>
+              <span class="bot-stat-val mono">${{ Number(bot.investment) | number:'1.2-2' }}</span>
+            </div>
+            <div class="bot-stat">
+              <span class="bot-stat-label">Łączny PnL</span>
+              <span class="bot-stat-val mono" [class.up]="Number(bot.totalPnl) >= 0" [class.down]="Number(bot.totalPnl) < 0">
+                ${{ Number(bot.totalPnl) | number:'1.2-4' }}
+                <span class="text-xs">({{ Number(bot.pnlRatio) * 100 | number:'1.2-2' }}%)</span>
+              </span>
+            </div>
+            <div class="bot-stat">
+              <span class="bot-stat-label">Grid Profit</span>
+              <span class="bot-stat-val mono up">${{ Number(bot.gridProfit) | number:'1.2-4' }}</span>
+            </div>
+            <div class="bot-stat">
+              <span class="bot-stat-label">Floating PnL</span>
+              <span class="bot-stat-val mono"
+                    [class.up]="Number(bot.floatProfit) >= 0"
+                    [class.down]="Number(bot.floatProfit) < 0">
+                ${{ Number(bot.floatProfit) | number:'1.2-4' }}
+              </span>
+            </div>
+            <div class="bot-stat">
+              <span class="bot-stat-label">Zakres cenowy</span>
+              <span class="bot-stat-val mono text-sm">{{ Number(bot.minPx) | number:'1.0-2' }} – {{ Number(bot.maxPx) | number:'1.0-2' }}</span>
+            </div>
+            <div class="bot-stat">
+              <span class="bot-stat-label">Poziomy siatki</span>
+              <span class="bot-stat-val mono">{{ bot.gridNum }}</span>
+            </div>
+          </div>
+
+          <div class="grid-separation-section">
+            <h3 class="ladder-title">Siatka Zleceń (Grid Separation)</h3>
+            <p class="ladder-subtitle">Zlecenia oczekujące posortowane po cenie malejąco:</p>
+
+            <!-- Mobile: stacked rows -->
+            <div class="ladder-cards">
+              <div class="ladder-card"
+                   *ngFor="let order of bot.sub_orders"
+                   [class.ladder-card--sell]="order.side === 'sell'"
+                   [class.ladder-card--buy]="order.side === 'buy'">
+                <span class="row-side fw-bold text-xs"
+                      [class.up]="order.side === 'buy'"
+                      [class.down]="order.side === 'sell'">
+                  {{ order.side === 'buy' ? '▲ BUY' : '▼ SELL' }}
+                </span>
+                <span class="mono fw-bold">{{ Number(order.px) | number:'1.2-2' }}</span>
+                <span class="mono text-xs ink-dim">{{ Number(order.sz) | number:'1.2-6' }}</span>
+                <span class="mono text-xs">${{ (Number(order.px) * Number(order.sz)) | number:'1.2-2' }}</span>
+                <span class="badge badge--mini" [class.badge--success]="order.state === 'live'">{{ order.state }}</span>
+              </div>
+              <div class="empty-state" *ngIf="!bot.sub_orders || !bot.sub_orders.length">
+                Brak aktywnych zleceń siatki.
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" *ngIf="!gridBots.length">
+        <p class="empty-state">
+          Nie wykryto żadnego aktywnego bota gridowego na Twoim koncie OKX.
+        </p>
+      </div>
+
+    </div>
+
+  </main>
+
+  <!-- ======================== BOTTOM NAV (mobile) ======================== -->
+  <nav class="bottom-nav">
+    <button class="bnav-btn" [class.bnav-btn--active]="activeTab === 'main'" (click)="switchTab('main')">
+      <span class="bnav-icon">📊</span>
+      <span class="bnav-label">Pulpit</span>
+    </button>
+    <button class="bnav-btn" [class.bnav-btn--active]="activeTab === 'deposits'" (click)="switchTab('deposits')">
+      <span class="bnav-icon">💸</span>
+      <span class="bnav-label">Wpłaty</span>
+    </button>
+    <button class="bnav-btn" [class.bnav-btn--active]="activeTab === 'assets'" (click)="switchTab('assets')">
+      <span class="bnav-icon">🥧</span>
+      <span class="bnav-label">Aktywa</span>
+    </button>
+    <button class="bnav-btn" [class.bnav-btn--active]="activeTab === 'bot'" (click)="switchTab('bot')">
+      <span class="bnav-icon">🤖</span>
+      <span class="bnav-label">Bot</span>
+    </button>
+    <button class="bnav-btn bnav-btn--sync" (click)="triggerSync()" [disabled]="isSyncing">
+      <span class="bnav-icon">{{ isSyncing ? '⟳' : '↻' }}</span>
+      <span class="bnav-label">{{ isSyncing ? 'Sync…' : 'Sync' }}</span>
+    </button>
+  </nav>
+
+</div>

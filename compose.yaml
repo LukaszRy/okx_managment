@@ -1,0 +1,62 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: okx_user
+      POSTGRES_PASSWORD: okx_password
+      POSTGRES_DB: okx_tracker
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U okx_user -d okx_tracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: ./dockerfiles/backend.Dockerfile
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./logs:/app/logs:delegated
+
+  frontend:
+    build:
+      context: .
+      dockerfile: ./dockerfiles/frontend.Dockerfile
+    ports:
+      - "80:4200"
+    restart: unless-stopped
+    depends_on:
+      - backend
+
+  backup:
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backups:/backups
+    environment:
+      PGPASSWORD: okx_password
+    command: |
+      sh -c 'while true; do
+        pg_dump -h postgres -U okx_user -d okx_tracker > /backups/okx_tracker_$(date +\%Y\%m\%d_\%H\%M\%S).sql
+        find /backups -name "okx_tracker_*.sql" -mtime +7 -delete
+        sleep 86400
+      done'
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
